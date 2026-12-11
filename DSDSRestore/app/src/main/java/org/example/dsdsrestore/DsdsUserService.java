@@ -326,7 +326,7 @@ public final class DsdsUserService extends IDsdsService.Stub {
         for (String part : command) out.append(part).append(" ");
         out.append("\n");
         try {
-            Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+            java.lang.Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
             BufferedReader reader = new BufferedReader(
                     new InputStreamReader(process.getInputStream()));
             String line;
