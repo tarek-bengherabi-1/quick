@@ -23,6 +23,7 @@ public final class MainActivity extends Activity {
     private TextView status;
     private Button inspectButton;
     private Button scanButton;
+    private Button radioConfigButton;
     private IDsdsService remote;
 
     private final Shizuku.OnRequestPermissionResultListener permissionListener = (requestCode, grantResult) -> {
@@ -39,7 +40,8 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> {
                 inspectButton.setEnabled(true);
                 scanButton.setEnabled(true);
-                show("Connected to Shizuku UserService. Start with Inspect, then Scan MediaTek API.");
+                radioConfigButton.setEnabled(true);
+                show("Connected to Shizuku UserService. Version 1.6 adds a read-only Radio Config HAL probe.");
             });
         }
 
@@ -49,6 +51,7 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> {
                 inspectButton.setEnabled(false);
                 scanButton.setEnabled(false);
+                radioConfigButton.setEnabled(false);
                 show("Shizuku UserService disconnected.");
             });
         }
@@ -69,13 +72,13 @@ public final class MainActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
 
         TextView title = new TextView(this);
-        title.setText("DSDS Restore — MediaTek");
+        title.setText("DSDS Restore — Radio Config");
         title.setTextSize(23);
         title.setTypeface(null, 1);
         root.addView(title);
 
         TextView description = new TextView(this);
-        description.setText("Version 1.5 is a read-only MediaTek diagnostic build. It inspects the phoneEx Binder interface and lists SIM/slot/radio methods exposed by this MIUI firmware. It does not submit modem commands, change system properties, reboot, flash firmware, or erase data.");
+        description.setText("Version 1.6 probes the Android Radio Config HIDL service and reads the MediaTek per-slot state. This is diagnostic only: it does not send setModemsConfig, change SIM power, write properties, reboot, flash firmware, or erase data.");
         description.setTextSize(14);
         description.setPadding(0, dp(10), 0, dp(14));
         root.addView(description);
@@ -92,10 +95,16 @@ public final class MainActivity extends Activity {
         root.addView(inspectButton);
 
         scanButton = new Button(this);
-        scanButton.setText("Scan MediaTek Binder API (read-only)");
+        scanButton.setText("Scan MediaTek Binder API");
         scanButton.setEnabled(false);
         scanButton.setOnClickListener(v -> scanMtkApi());
         root.addView(scanButton);
+
+        radioConfigButton = new Button(this);
+        radioConfigButton.setText("Probe Radio Config HAL (read-only)");
+        radioConfigButton.setEnabled(false);
+        radioConfigButton.setOnClickListener(v -> probeRadioConfig());
+        root.addView(radioConfigButton);
 
         ScrollView scroll = new ScrollView(this);
         status = new TextView(this);
@@ -137,7 +146,7 @@ public final class MainActivity extends Activity {
                     .daemon(false)
                     .processNameSuffix("dsds_restore")
                     .tag("dsds_restore_user_service")
-                    .version(2);
+                    .version(3);
             Shizuku.bindUserService(args, serviceConnection);
             show("Starting Shizuku UserService…");
         } catch (Throwable t) {
@@ -145,49 +154,46 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void inspect() {
+    private void setButtonsEnabled(boolean enabled) {
+        inspectButton.setEnabled(enabled);
+        scanButton.setEnabled(enabled);
+        radioConfigButton.setEnabled(enabled);
+    }
+
+    private void runReport(String heading, ReportCall call) {
         if (remote == null) return;
-        inspectButton.setEnabled(false);
-        scanButton.setEnabled(false);
+        setButtonsEnabled(false);
+        status.setText(heading);
         worker.execute(() -> {
             try {
-                String report = remote.inspect();
+                String report = call.run(remote);
                 runOnUiThread(() -> {
-                    inspectButton.setEnabled(true);
-                    scanButton.setEnabled(true);
+                    setButtonsEnabled(true);
                     status.setText(report);
                 });
             } catch (Throwable t) {
                 runOnUiThread(() -> {
-                    inspectButton.setEnabled(true);
-                    scanButton.setEnabled(true);
-                    show("Inspection call failed: " + t);
+                    setButtonsEnabled(true);
+                    show("Diagnostic failed: " + t);
                 });
             }
         });
     }
 
+    private interface ReportCall {
+        String run(IDsdsService service) throws Exception;
+    }
+
+    private void inspect() {
+        runReport("Inspecting Android telephony…", IDsdsService::inspect);
+    }
+
     private void scanMtkApi() {
-        if (remote == null) return;
-        inspectButton.setEnabled(false);
-        scanButton.setEnabled(false);
-        status.setText("Scanning MediaTek framework classes and phoneEx Binder service…");
-        worker.execute(() -> {
-            try {
-                String report = remote.scanMtkApi();
-                runOnUiThread(() -> {
-                    inspectButton.setEnabled(true);
-                    scanButton.setEnabled(true);
-                    status.setText(report);
-                });
-            } catch (Throwable t) {
-                runOnUiThread(() -> {
-                    inspectButton.setEnabled(true);
-                    scanButton.setEnabled(true);
-                    show("MediaTek scan failed: " + t);
-                });
-            }
-        });
+        runReport("Scanning MediaTek Binder API…", IDsdsService::scanMtkApi);
+    }
+
+    private void probeRadioConfig() {
+        runReport("Probing Radio Config HAL…", IDsdsService::probeRadioConfig);
     }
 
     private void show(String text) {
@@ -208,7 +214,7 @@ public final class MainActivity extends Activity {
                         .daemon(false)
                         .processNameSuffix("dsds_restore")
                         .tag("dsds_restore_user_service")
-                        .version(2);
+                        .version(3);
                 Shizuku.unbindUserService(args, serviceConnection, true);
             } catch (Throwable ignored) { }
         }
