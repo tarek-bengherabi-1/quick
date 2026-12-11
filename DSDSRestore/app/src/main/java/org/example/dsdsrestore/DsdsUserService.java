@@ -109,7 +109,10 @@ public final class DsdsUserService extends IDsdsService.Stub {
             if (permission("android.permission.MODIFY_PHONE_STATE") != PackageManager.PERMISSION_GRANTED) return false;
             if (!context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) return false;
             TelephonyManager tm = telephony();
-            // isMultiSimSupported() can report one-modem capability when the multisim config\n            // property is empty. Do not gate the request on that value; PhoneConfigurationManager\n            // performs its own static modem-capability check before sending a modem command.\n            return tm.getPhoneCount() < 2;
+            // isMultiSimSupported() can report one-modem capability when the multisim config
+            // property is empty. Do not gate the request on that value; PhoneConfigurationManager
+            // performs its own static modem-capability check before sending a modem command.
+            return tm.getPhoneCount() < 2;
         } catch (Throwable ignored) {
             return false;
         }
