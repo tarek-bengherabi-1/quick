@@ -3,19 +3,25 @@ package org.example.dsdsrestore;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.IBinder;
 import android.os.Process;
 import android.telephony.TelephonyManager;
 
 import androidx.annotation.Keep;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 
-/** Runs under Shizuku's shell UID (normally 2000 when started with ADB). */
+/** Read-only diagnostics running under Shizuku's shell UID (normally 2000). */
 public final class DsdsUserService extends IDsdsService.Stub {
     private final Context context;
 
-    /** Shizuku API 13+ creates this service with a package Context. */
     @Keep
     public DsdsUserService(Context context) {
         this.context = context;
@@ -36,7 +42,8 @@ public final class DsdsUserService extends IDsdsService.Stub {
     private String property(String name) {
         try {
             Class<?> c = Class.forName("android.os.SystemProperties");
-            Method get = c.getMethod("get", String.class);
+            Method get = c.getDeclaredMethod("get", String.class);
+            get.setAccessible(true);
             return String.valueOf(get.invoke(null, name));
         } catch (Throwable t) {
             return "<unavailable: " + t.getClass().getSimpleName() + ">";
@@ -50,98 +57,187 @@ public final class DsdsUserService extends IDsdsService.Stub {
             TelephonyManager tm = telephony();
             PackageManager pm = context.getPackageManager();
             int uid = Process.myUid();
-            int pid = Process.myPid();
             int read = permission("android.permission.READ_PHONE_STATE");
             int modify = permission("android.permission.MODIFY_PHONE_STATE");
-            boolean feature = pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY);
-            boolean subscriptionFeature = pm.hasSystemFeature("android.hardware.telephony.subscription");
-            int phones = tm.getPhoneCount();
-            int support = tm.isMultiSimSupported();
-            boolean reboot = tm.doesSwitchMultiSimConfigTriggerReboot();
 
-            out.append("DSDS Restore — inspection only\n\n");
+            out.append("DSDS Restore 1.5 — Android inspection\n\n");
             out.append("Android API: ").append(Build.VERSION.SDK_INT).append("\n");
-            out.append("Shizuku process UID: ").append(uid)
+            out.append("Shizuku UID: ").append(uid)
                     .append(uid == 0 ? " (root)" : uid == 2000 ? " (ADB shell)" : " (unexpected)")
                     .append("\n");
             out.append("READ_PHONE_STATE: ").append(grant(read)).append("\n");
             out.append("MODIFY_PHONE_STATE: ").append(grant(modify)).append("\n");
-            out.append("FEATURE_TELEPHONY: ").append(feature).append("\n");
-            out.append("FEATURE_TELEPHONY_SUBSCRIPTION (API 33+): ").append(subscriptionFeature).append("\n");
-            out.append("TelephonyManager phone count: ").append(phones).append("\n");
-            out.append("Multi-SIM support: ").append(supportText(support)).append(" (value ").append(support).append(")\n");
-            out.append("Modem config change requires reboot: ").append(reboot).append("\n\n");
-            out.append("persist.radio.multisim.config = ").append(property("persist.radio.multisim.config")).append("\n");
-            out.append("persist.vendor.radio.msimmode = ").append(property("persist.vendor.radio.msimmode")).append("\n");
-            out.append("persist.vendor.radio.sim.mode = ").append(property("persist.vendor.radio.sim.mode")).append("\n");
-            out.append("telephony.active_modems.max_count = ").append(property("telephony.active_modems.max_count")).append("\n");
-            out.append("ro.telephony.max_active_modems = ").append(property("ro.telephony.max_active_modems")).append("\n");
-            out.append("ro.telephony.sim_slots.count = ").append(property("ro.telephony.sim_slots.count")).append("\n");
-            out.append("ro.telephony.sim.count = ").append(property("ro.telephony.sim.count")).append("\n\n");
+            out.append("FEATURE_TELEPHONY: ")
+                    .append(pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)).append("\n");
+            out.append("TelephonyManager phone count: ").append(tm.getPhoneCount()).append("\n");
+            out.append("Multi-SIM support result: ").append(supportText(tm.isMultiSimSupported()))
+                    .append(" (").append(tm.isMultiSimSupported()).append(")\n");
+            out.append("Reboot required for modem config change: ")
+                    .append(tm.doesSwitchMultiSimConfigTriggerReboot()).append("\n\n");
 
-            if (uid != 2000 && uid != 0) {
-                out.append("STOP: Shizuku is not running this service as shell or root.\n");
-            } else if (read != PackageManager.PERMISSION_GRANTED) {
-                out.append("STOP: this Shizuku identity does not hold READ_PHONE_STATE.\n");
-            } else if (modify != PackageManager.PERMISSION_GRANTED) {
-                out.append("STOP: this Shizuku identity does not hold MODIFY_PHONE_STATE. No change can be made using this API.\n");
-            } else if (!feature) {
-                out.append("STOP: this build does not expose FEATURE_TELEPHONY.\n");
-            } else if (phones >= 2) {
-                out.append("No repair needed: Android already reports at least two phone instances.\n");
-            } else {
-                out.append("READY: Shizuku has the required permissions and Android reports one active phone.\n");
-                out.append("A DSDS request can be attempted. The system telephony service may reject it if its static modem capability only lists one logical modem. If accepted, the phone may reboot.\n");
-            }
+            out.append("persist.radio.multisim.config = ")
+                    .append(property("persist.radio.multisim.config")).append("\n");
+            out.append("persist.vendor.radio.msimmode = ")
+                    .append(property("persist.vendor.radio.msimmode")).append("\n");
+            out.append("persist.vendor.radio.sim.mode = ")
+                    .append(property("persist.vendor.radio.sim.mode")).append("\n");
+            out.append("persist.vendor.radio.simswitch = ")
+                    .append(property("persist.vendor.radio.simswitch")).append("\n");
+            out.append("ro.vendor.mtk_ril_mode = ")
+                    .append(property("ro.vendor.mtk_ril_mode")).append("\n");
+            out.append("ro.vendor.mtk_sim_card_onoff = ")
+                    .append(property("ro.vendor.mtk_sim_card_onoff")).append("\n");
+
+            out.append("\nImportant: the standard switchMultiSimConfig(2) path was rejected by this firmware's ");
+            out.append("UiccController slot-count check. This build does not repeat that request.\n");
         } catch (Throwable t) {
-            out.append("Inspection failed: ").append(t.getClass().getName()).append(": ").append(t.getMessage()).append("\n");
-            out.append("No configuration was changed.\n");
+            out.append("Inspection failed: ").append(t.getClass().getName())
+                    .append(": ").append(t.getMessage()).append("\n");
         }
         return out.toString();
     }
 
     @Override
-    public boolean canEnableDsds() {
-        try {
-            if (Build.VERSION.SDK_INT < 29) return false;
-            if (Process.myUid() != 2000 && Process.myUid() != 0) return false;
-            if (permission("android.permission.READ_PHONE_STATE") != PackageManager.PERMISSION_GRANTED) return false;
-            if (permission("android.permission.MODIFY_PHONE_STATE") != PackageManager.PERMISSION_GRANTED) return false;
-            if (!context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) return false;
-            TelephonyManager tm = telephony();
-            // isMultiSimSupported() can report one-modem capability when the multisim config
-            // property is empty. Do not gate the request on that value; PhoneConfigurationManager
-            // performs its own static modem-capability check before sending a modem command.
-            return tm.getPhoneCount() < 2;
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
+    public String scanMtkApi() {
+        StringBuilder out = new StringBuilder();
+        out.append("DSDS Restore 1.5 — MediaTek API scan (READ-ONLY)\n\n");
+        out.append("No methods are invoked by this scan.\n\n");
 
-    @Override
-    public String enableDsds() {
         try {
-            if (!canEnableDsds()) {
-                return "Request blocked by the safety checks. Run Inspect again and read the report. No change was made.";
-            }
-            TelephonyManager tm = telephony();
-            boolean reboot = tm.doesSwitchMultiSimConfigTriggerReboot();
-            tm.switchMultiSimConfig(2);
-            return "Called TelephonyManager.switchMultiSimConfig(2).\n"
-                    + "Android reported reboot required: " + reboot + ".\n"
-                    + "The call returned without a synchronous exception. This does not prove the modem accepted the request.\n"
-                    + "If no reboot occurs, wait about 30 seconds, then reopen this app and run Inspect again.\n"
-                    + "This operation does not intentionally erase user data.";
-        } catch (SecurityException e) {
-            return "Android rejected the request: missing MODIFY_PHONE_STATE or carrier privilege. No change was made.\n" + e;
+            out.append("Hidden-API reflection: ").append(enableHiddenApiReflection()).append("\n\n");
         } catch (Throwable t) {
-            return "The request failed: " + t.getClass().getName() + ": " + t.getMessage() + "\nNo further action was taken.";
+            out.append("Hidden-API setup warning: ").append(t).append("\n\n");
+        }
+
+        try {
+            Class<?> manager = Class.forName("android.os.ServiceManager");
+            Method getService = manager.getDeclaredMethod("getService", String.class);
+            getService.setAccessible(true);
+            Object value = getService.invoke(null, "phoneEx");
+            if (value instanceof IBinder) {
+                IBinder binder = (IBinder) value;
+                out.append("phoneEx Binder: PRESENT\n");
+                try {
+                    out.append("Binder descriptor: ").append(binder.getInterfaceDescriptor()).append("\n");
+                } catch (Throwable t) {
+                    out.append("Binder descriptor error: ").append(t).append("\n");
+                }
+                try {
+                    out.append("Binder alive: ").append(binder.isBinderAlive()).append("\n");
+                } catch (Throwable t) {
+                    out.append("Binder liveness error: ").append(t).append("\n");
+                }
+            } else {
+                out.append("phoneEx Binder: NOT FOUND (ServiceManager returned ")
+                        .append(value == null ? "null" : value.getClass().getName()).append(")\n");
+            }
+        } catch (Throwable t) {
+            out.append("phoneEx Binder lookup failed: ").append(rootCause(t)).append("\n");
+        }
+
+        String[] names = new String[] {
+                "com.mediatek.internal.telephony.IMtkTelephonyEx",
+                "com.mediatek.internal.telephony.IMtkTelephonyEx$Stub",
+                "com.mediatek.internal.telephony.MtkTelephonyManagerEx",
+                "com.mediatek.telephony.MtkTelephonyManagerEx",
+                "com.mediatek.internal.telephony.ITelephonyEx",
+                "com.mediatek.internal.telephony.MtkPhoneEx"
+        };
+
+        for (String name : names) {
+            appendClassScan(out, name);
+            if (out.length() > 26000) {
+                out.append("\nOutput truncated to keep the report readable.\n");
+                break;
+            }
+        }
+
+        out.append("\nInterpretation: send this complete report back. The next build can call only a confirmed method ");
+        out.append("with a known signature; this build deliberately makes no telephony changes.\n");
+        return out.toString();
+    }
+
+    private void appendClassScan(StringBuilder out, String className) {
+        out.append("\n=== ").append(className).append(" ===\n");
+        try {
+            Class<?> c = Class.forName(className);
+            out.append("CLASS FOUND: ").append(c.getName()).append("\n");
+            out.append("Superclass: ").append(c.getSuperclass() == null ? "<none>" : c.getSuperclass().getName()).append("\n");
+
+            Method[] methods = c.getDeclaredMethods();
+            List<Method> selected = new ArrayList<>();
+            for (Method m : methods) {
+                String n = m.getName().toLowerCase(Locale.ROOT);
+                if (n.contains("sim") || n.contains("slot") || n.contains("multi")
+                        || n.contains("phone") || n.contains("radio") || n.contains("modem")
+                        || n.contains("switch") || n.contains("capab") || n.contains("power")) {
+                    selected.add(m);
+                }
+            }
+            Collections.sort(selected, Comparator.comparing(Method::getName));
+            out.append("Declared methods: ").append(methods.length)
+                    .append("; SIM/radio-related methods: ").append(selected.size()).append("\n");
+            for (Method m : selected) {
+                out.append("  ").append(formatMethod(m)).append("\n");
+            }
+
+            if (className.endsWith("$Stub")) {
+                Field[] fields = c.getDeclaredFields();
+                List<Field> tx = new ArrayList<>();
+                for (Field f : fields) {
+                    if (f.getName().startsWith("TRANSACTION_")) tx.add(f);
+                }
+                Collections.sort(tx, Comparator.comparing(Field::getName));
+                out.append("Binder transaction constants: ").append(tx.size()).append("\n");
+                for (Field f : tx) {
+                    try {
+                        f.setAccessible(true);
+                        out.append("  ").append(f.getName()).append(" = ").append(f.get(null)).append("\n");
+                    } catch (Throwable t) {
+                        out.append("  ").append(f.getName()).append(" = <blocked: ")
+                                .append(t.getClass().getSimpleName()).append(">\n");
+                    }
+                }
+            }
+        } catch (ClassNotFoundException e) {
+            out.append("CLASS NOT FOUND\n");
+        } catch (Throwable t) {
+            out.append("CLASS SCAN ERROR: ").append(rootCause(t)).append("\n");
         }
     }
 
-    @Override
-    public void destroy() {
-        System.exit(0);
+    private String formatMethod(Method m) {
+        StringBuilder b = new StringBuilder();
+        if (Modifier.isStatic(m.getModifiers())) b.append("static ");
+        b.append(m.getReturnType().getSimpleName()).append(" ").append(m.getName()).append("(");
+        Class<?>[] params = m.getParameterTypes();
+        for (int i = 0; i < params.length; i++) {
+            if (i > 0) b.append(", ");
+            b.append(params[i].getSimpleName());
+        }
+        b.append(")");
+        return b.toString();
+    }
+
+    private String enableHiddenApiReflection() {
+        try {
+            Class<?> vm = Class.forName("dalvik.system.VMRuntime");
+            Method getRuntime = vm.getDeclaredMethod("getRuntime");
+            getRuntime.setAccessible(true);
+            Object runtime = getRuntime.invoke(null);
+            Method exemptions = vm.getDeclaredMethod("setHiddenApiExemptions", String[].class);
+            exemptions.setAccessible(true);
+            exemptions.invoke(runtime, (Object) new String[] {"L"});
+            return "enabled for diagnostic reflection";
+        } catch (Throwable t) {
+            return "not enabled: " + rootCause(t);
+        }
+    }
+
+    private static String rootCause(Throwable t) {
+        Throwable x = t;
+        while (x.getCause() != null && x.getCause() != x) x = x.getCause();
+        return x.getClass().getName() + ": " + x.getMessage();
     }
 
     private static String grant(int result) {
@@ -155,5 +251,10 @@ public final class DsdsUserService extends IDsdsService.Stub {
             case TelephonyManager.MULTISIM_NOT_SUPPORTED_BY_CARRIER: return "NOT SUPPORTED BY CARRIER";
             default: return String.format(Locale.ROOT, "UNKNOWN (%d)", value);
         }
+    }
+
+    @Override
+    public void destroy() {
+        System.exit(0);
     }
 }
