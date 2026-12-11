@@ -53,7 +53,8 @@ public final class DsdsUserService extends IDsdsService.Stub {
             int pid = Process.myPid();
             int read = permission("android.permission.READ_PHONE_STATE");
             int modify = permission("android.permission.MODIFY_PHONE_STATE");
-            boolean feature = pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION);
+            boolean feature = pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY);
+            boolean subscriptionFeature = pm.hasSystemFeature("android.hardware.telephony.subscription");
             int phones = tm.getPhoneCount();
             int support = tm.isMultiSimSupported();
             boolean reboot = tm.doesSwitchMultiSimConfigTriggerReboot();
@@ -65,13 +66,18 @@ public final class DsdsUserService extends IDsdsService.Stub {
                     .append("\n");
             out.append("READ_PHONE_STATE: ").append(grant(read)).append("\n");
             out.append("MODIFY_PHONE_STATE: ").append(grant(modify)).append("\n");
-            out.append("FEATURE_TELEPHONY_SUBSCRIPTION: ").append(feature).append("\n");
+            out.append("FEATURE_TELEPHONY: ").append(feature).append("\n");
+            out.append("FEATURE_TELEPHONY_SUBSCRIPTION (API 33+): ").append(subscriptionFeature).append("\n");
             out.append("TelephonyManager phone count: ").append(phones).append("\n");
             out.append("Multi-SIM support: ").append(supportText(support)).append(" (value ").append(support).append(")\n");
             out.append("Modem config change requires reboot: ").append(reboot).append("\n\n");
             out.append("persist.radio.multisim.config = ").append(property("persist.radio.multisim.config")).append("\n");
             out.append("persist.vendor.radio.msimmode = ").append(property("persist.vendor.radio.msimmode")).append("\n");
-            out.append("persist.vendor.radio.sim.mode = ").append(property("persist.vendor.radio.sim.mode")).append("\n\n");
+            out.append("persist.vendor.radio.sim.mode = ").append(property("persist.vendor.radio.sim.mode")).append("\n");
+            out.append("telephony.active_modems.max_count = ").append(property("telephony.active_modems.max_count")).append("\n");
+            out.append("ro.telephony.max_active_modems = ").append(property("ro.telephony.max_active_modems")).append("\n");
+            out.append("ro.telephony.sim_slots.count = ").append(property("ro.telephony.sim_slots.count")).append("\n");
+            out.append("ro.telephony.sim.count = ").append(property("ro.telephony.sim.count")).append("\n\n");
 
             if (uid != 2000 && uid != 0) {
                 out.append("STOP: Shizuku is not running this service as shell or root.\n");
@@ -80,14 +86,12 @@ public final class DsdsUserService extends IDsdsService.Stub {
             } else if (modify != PackageManager.PERMISSION_GRANTED) {
                 out.append("STOP: this Shizuku identity does not hold MODIFY_PHONE_STATE. No change can be made using this API.\n");
             } else if (!feature) {
-                out.append("STOP: this build does not expose FEATURE_TELEPHONY_SUBSCRIPTION.\n");
-            } else if (support != TelephonyManager.MULTISIM_ALLOWED) {
-                out.append("STOP: Android does not currently report that dual-SIM mode is allowed. Re-check if modem capability discovery is still running.\n");
+                out.append("STOP: this build does not expose FEATURE_TELEPHONY.\n");
             } else if (phones >= 2) {
                 out.append("No repair needed: Android already reports at least two phone instances.\n");
             } else {
-                out.append("READY: Android reports dual-SIM support and Shizuku has the required phone-state permissions.\n");
-                out.append("The Enable button can now request a switch to 2 active SIMs.\n");
+                out.append("READY: Shizuku has the required permissions and Android reports one active phone.\n");
+                out.append("A DSDS request can be attempted. The system telephony service may reject it if its static modem capability only lists one logical modem. If accepted, the phone may reboot.\n");
             }
         } catch (Throwable t) {
             out.append("Inspection failed: ").append(t.getClass().getName()).append(": ").append(t.getMessage()).append("\n");
@@ -103,9 +107,9 @@ public final class DsdsUserService extends IDsdsService.Stub {
             if (Process.myUid() != 2000 && Process.myUid() != 0) return false;
             if (permission("android.permission.READ_PHONE_STATE") != PackageManager.PERMISSION_GRANTED) return false;
             if (permission("android.permission.MODIFY_PHONE_STATE") != PackageManager.PERMISSION_GRANTED) return false;
-            if (!context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION)) return false;
+            if (!context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) return false;
             TelephonyManager tm = telephony();
-            return tm.getPhoneCount() < 2 && tm.isMultiSimSupported() == TelephonyManager.MULTISIM_ALLOWED;
+            // isMultiSimSupported() can report one-modem capability when the multisim config\n            // property is empty. Do not gate the request on that value; PhoneConfigurationManager\n            // performs its own static modem-capability check before sending a modem command.\n            return tm.getPhoneCount() < 2;
         } catch (Throwable ignored) {
             return false;
         }
