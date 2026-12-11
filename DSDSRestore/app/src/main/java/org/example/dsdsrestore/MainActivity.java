@@ -138,6 +138,7 @@ public final class MainActivity extends Activity {
             Shizuku.UserServiceArgs args = new Shizuku.UserServiceArgs(
                     new ComponentName(getPackageName(), DsdsUserService.class.getName()))
                     .daemon(false)
+                    .processNameSuffix("dsds_restore")
                     .tag("dsds_restore_user_service")
                     .version(1);
             Shizuku.bindUserService(args, serviceConnection);
@@ -224,6 +225,7 @@ public final class MainActivity extends Activity {
                 Shizuku.UserServiceArgs args = new Shizuku.UserServiceArgs(
                         new ComponentName(getPackageName(), DsdsUserService.class.getName()))
                         .daemon(false)
+                        .processNameSuffix("dsds_restore")
                         .tag("dsds_restore_user_service")
                         .version(1);
                 Shizuku.unbindUserService(args, serviceConnection, true);
