@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.Parcel;
 import android.os.Process;
 import android.telephony.TelephonyManager;
 
@@ -18,11 +19,10 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
-/** Read-only diagnostics running under Shizuku's shell UID (normally 2000). */
+@Keep
 public final class DsdsUserService extends IDsdsService.Stub {
     private final Context context;
 
-    @Keep
     public DsdsUserService(Context context) {
         this.context = context;
     }
@@ -60,7 +60,7 @@ public final class DsdsUserService extends IDsdsService.Stub {
             int read = permission("android.permission.READ_PHONE_STATE");
             int modify = permission("android.permission.MODIFY_PHONE_STATE");
 
-            out.append("DSDS Restore 1.5 — Android inspection\n\n");
+            out.append("DSDS Restore 1.6 — Android inspection\n\n");
             out.append("Android API: ").append(Build.VERSION.SDK_INT).append("\n");
             out.append("Shizuku UID: ").append(uid)
                     .append(uid == 0 ? " (root)" : uid == 2000 ? " (ADB shell)" : " (unexpected)")
@@ -87,9 +87,7 @@ public final class DsdsUserService extends IDsdsService.Stub {
                     .append(property("ro.vendor.mtk_ril_mode")).append("\n");
             out.append("ro.vendor.mtk_sim_card_onoff = ")
                     .append(property("ro.vendor.mtk_sim_card_onoff")).append("\n");
-
-            out.append("\nImportant: the standard switchMultiSimConfig(2) path was rejected by this firmware's ");
-            out.append("UiccController slot-count check. This build does not repeat that request.\n");
+            out.append("\nThis build is diagnostic only and does not request a modem change.\n");
         } catch (Throwable t) {
             out.append("Inspection failed: ").append(t.getClass().getName())
                     .append(": ").append(t.getMessage()).append("\n");
@@ -100,60 +98,155 @@ public final class DsdsUserService extends IDsdsService.Stub {
     @Override
     public String scanMtkApi() {
         StringBuilder out = new StringBuilder();
-        out.append("DSDS Restore 1.5 — MediaTek API scan (READ-ONLY)\n\n");
-        out.append("No methods are invoked by this scan.\n\n");
-
+        out.append("DSDS Restore 1.6 — MediaTek API scan (READ-ONLY)\n\n");
+        out.append("No configuration methods are invoked.\n\n");
         try {
             out.append("Hidden-API reflection: ").append(enableHiddenApiReflection()).append("\n\n");
         } catch (Throwable t) {
             out.append("Hidden-API setup warning: ").append(t).append("\n\n");
         }
 
-        try {
-            Class<?> manager = Class.forName("android.os.ServiceManager");
-            Method getService = manager.getDeclaredMethod("getService", String.class);
-            getService.setAccessible(true);
-            Object value = getService.invoke(null, "phoneEx");
-            if (value instanceof IBinder) {
-                IBinder binder = (IBinder) value;
-                out.append("phoneEx Binder: PRESENT\n");
-                try {
-                    out.append("Binder descriptor: ").append(binder.getInterfaceDescriptor()).append("\n");
-                } catch (Throwable t) {
-                    out.append("Binder descriptor error: ").append(t).append("\n");
-                }
-                try {
-                    out.append("Binder alive: ").append(binder.isBinderAlive()).append("\n");
-                } catch (Throwable t) {
-                    out.append("Binder liveness error: ").append(t).append("\n");
-                }
-            } else {
-                out.append("phoneEx Binder: NOT FOUND (ServiceManager returned ")
-                        .append(value == null ? "null" : value.getClass().getName()).append(")\n");
+        IBinder binder = getServiceBinder("phoneEx");
+        if (binder == null) {
+            out.append("phoneEx Binder: NOT FOUND\n");
+        } else {
+            out.append("phoneEx Binder: PRESENT\n");
+            try {
+                out.append("Binder descriptor: ").append(binder.getInterfaceDescriptor()).append("\n");
+                out.append("Binder alive: ").append(binder.isBinderAlive()).append("\n");
+            } catch (Throwable t) {
+                out.append("Binder metadata error: ").append(rootCause(t)).append("\n");
             }
-        } catch (Throwable t) {
-            out.append("phoneEx Binder lookup failed: ").append(rootCause(t)).append("\n");
+            out.append("\nMTK per-slot read-only state queries:\n");
+            out.append("Slot 0: ").append(readMtkSlotState(binder, 0)).append("\n");
+            out.append("Slot 1: ").append(readMtkSlotState(binder, 1)).append("\n");
         }
 
         String[] names = new String[] {
                 "com.mediatek.internal.telephony.IMtkTelephonyEx",
                 "com.mediatek.internal.telephony.IMtkTelephonyEx$Stub",
                 "com.mediatek.internal.telephony.MtkTelephonyManagerEx",
-                "com.mediatek.telephony.MtkTelephonyManagerEx",
-                "com.mediatek.internal.telephony.ITelephonyEx",
-                "com.mediatek.internal.telephony.MtkPhoneEx"
+                "com.mediatek.telephony.MtkTelephonyManagerEx"
         };
-
         for (String name : names) {
             appendClassScan(out, name);
-            if (out.length() > 26000) {
-                out.append("\nOutput truncated to keep the report readable.\n");
+            if (out.length() > 22000) {
+                out.append("\nOutput truncated.\n");
                 break;
             }
         }
 
-        out.append("\nInterpretation: send this complete report back. The next build can call only a confirmed method ");
-        out.append("with a known signature; this build deliberately makes no telephony changes.\n");
+        out.append("\nThe setSimPower(slot=1, ...) method is deliberately not called: ");
+        out.append("the current phone count is one, so the active MTK command-interface array may not contain slot 1.\n");
+        return out.toString();
+    }
+
+    private String readMtkSlotState(IBinder binder, int slot) {
+        StringBuilder out = new StringBuilder();
+        out.append("slot=").append(slot);
+        out.append(", getSimOnOffState=").append(transactMtkInt(binder, 11, slot));
+        out.append(", getSimOnOffExecutingState=").append(transactMtkInt(binder, 12, slot));
+        out.append(", isRadioOffBySimManagement=").append(transactMtkBoolean(binder, 21, slot));
+        return out.toString();
+    }
+
+    private String transactMtkInt(IBinder binder, int transaction, int slot) {
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken("com.mediatek.internal.telephony.IMtkTelephonyEx");
+            data.writeInt(slot);
+            boolean handled = binder.transact(transaction, data, reply, 0);
+            if (!handled) return "<not handled>";
+            reply.readException();
+            return String.valueOf(reply.readInt());
+        } catch (Throwable t) {
+            return "<error: " + rootCause(t) + ">";
+        } finally {
+            reply.recycle();
+            data.recycle();
+        }
+    }
+
+    private String transactMtkBoolean(IBinder binder, int transaction, int slot) {
+        String value = transactMtkInt(binder, transaction, slot);
+        if ("0".equals(value)) return "false";
+        if ("1".equals(value)) return "true";
+        return value;
+    }
+
+    private IBinder getServiceBinder(String name) {
+        try {
+            Class<?> manager = Class.forName("android.os.ServiceManager");
+            Method getService = manager.getDeclaredMethod("getService", String.class);
+            getService.setAccessible(true);
+            Object value = getService.invoke(null, name);
+            return value instanceof IBinder ? (IBinder) value : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    @Override
+    public String probeRadioConfig() {
+        StringBuilder out = new StringBuilder();
+        out.append("DSDS Restore 1.6 — Radio Config HAL probe (READ-ONLY)\n\n");
+        out.append("This probe does not call setModemsConfig or register/replace response callbacks.\n\n");
+        out.append("Android API: ").append(Build.VERSION.SDK_INT).append("\n");
+        out.append("Shizuku UID: ").append(Process.myUid()).append("\n");
+        out.append("persist.radio.multisim.config = ")
+                .append(property("persist.radio.multisim.config")).append("\n");
+        out.append("ro.telephony.sim_slots.count = ")
+                .append(property("ro.telephony.sim_slots.count")).append("\n");
+        out.append("ro.telephony.max_active_modems = ")
+                .append(property("ro.telephony.max_active_modems")).append("\n");
+        out.append("telephony.active_modems.max_count = ")
+                .append(property("telephony.active_modems.max_count")).append("\n\n");
+
+        out.append("Radio Config HIDL service lookup:\n");
+        boolean found = false;
+        String[] hidlVersions = {
+                "android.hardware.radio.config.V1_1.IRadioConfig",
+                "android.hardware.radio.config.V1_0.IRadioConfig"
+        };
+        for (String className : hidlVersions) {
+            out.append("\n=== ").append(className).append(" ===\n");
+            try {
+                Class<?> iface = Class.forName(className);
+                Method getService = iface.getDeclaredMethod("getService");
+                getService.setAccessible(true);
+                Object service = getService.invoke(null);
+                if (service == null) {
+                    out.append("getService(): returned null\n");
+                    continue;
+                }
+                found = true;
+                out.append("getService(): PRESENT\n");
+                try {
+                    Class<?> base = Class.forName("android.hidl.base.V1_0.IBase");
+                    Method chainMethod = base.getMethod("interfaceChain");
+                    Object chain = chainMethod.invoke(service);
+                    out.append("interfaceChain: ").append(chain).append("\n");
+                } catch (Throwable t) {
+                    out.append("interfaceChain error: ").append(rootCause(t)).append("\n");
+                }
+                for (Method method : iface.getMethods()) {
+                    if ("setModemsConfig".equals(method.getName())
+                            || "getModemsConfig".equals(method.getName())
+                            || "getPhoneCapability".equals(method.getName())) {
+                        out.append("method: ").append(formatMethod(method)).append("\n");
+                    }
+                }
+                out.append("No HIDL method was invoked.\n");
+            } catch (ClassNotFoundException e) {
+                out.append("Java HIDL interface class not found in this build.\n");
+            } catch (Throwable t) {
+                out.append("Lookup failed: ").append(rootCause(t)).append("\n");
+            }
+        }
+
+        out.append("\nRadio Config service available: ").append(found).append("\n");
+        out.append("Next step depends on this result. Direct setModemsConfig would be a modem-changing operation and needs a response strategy; this build intentionally does not send it.\n");
         return out.toString();
     }
 
@@ -177,16 +270,12 @@ public final class DsdsUserService extends IDsdsService.Stub {
             Collections.sort(selected, Comparator.comparing(Method::getName));
             out.append("Declared methods: ").append(methods.length)
                     .append("; SIM/radio-related methods: ").append(selected.size()).append("\n");
-            for (Method m : selected) {
-                out.append("  ").append(formatMethod(m)).append("\n");
-            }
+            for (Method m : selected) out.append("  ").append(formatMethod(m)).append("\n");
 
             if (className.endsWith("$Stub")) {
                 Field[] fields = c.getDeclaredFields();
                 List<Field> tx = new ArrayList<>();
-                for (Field f : fields) {
-                    if (f.getName().startsWith("TRANSACTION_")) tx.add(f);
-                }
+                for (Field f : fields) if (f.getName().startsWith("TRANSACTION_")) tx.add(f);
                 Collections.sort(tx, Comparator.comparing(Field::getName));
                 out.append("Binder transaction constants: ").append(tx.size()).append("\n");
                 for (Field f : tx) {
@@ -215,8 +304,7 @@ public final class DsdsUserService extends IDsdsService.Stub {
             if (i > 0) b.append(", ");
             b.append(params[i].getSimpleName());
         }
-        b.append(")");
-        return b.toString();
+        return b.append(")").toString();
     }
 
     private String enableHiddenApiReflection() {
