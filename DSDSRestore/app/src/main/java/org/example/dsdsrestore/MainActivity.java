@@ -41,7 +41,7 @@ public final class MainActivity extends Activity {
                 inspectButton.setEnabled(true);
                 scanButton.setEnabled(true);
                 radioConfigButton.setEnabled(true);
-                show("Connected to Shizuku UserService. Version 1.6 adds a read-only Radio Config HAL probe.");
+                show("Connected to Shizuku UserService. Version 1.7 checks named radio HAL instances and MediaTek slot state; read-only.");
             });
         }
 
@@ -72,13 +72,13 @@ public final class MainActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
 
         TextView title = new TextView(this);
-        title.setText("DSDS Restore — Radio Config");
+        title.setText("DSDS Restore — Radio HAL");
         title.setTextSize(23);
         title.setTypeface(null, 1);
         root.addView(title);
 
         TextView description = new TextView(this);
-        description.setText("Version 1.6 probes the Android Radio Config HIDL service and reads the MediaTek per-slot state. This is diagnostic only: it does not send setModemsConfig, change SIM power, write properties, reboot, flash firmware, or erase data.");
+        description.setText("Version 1.7 checks the named Android Radio and MediaTek RadioEx HAL instances (including slot1/slot2) and reads MediaTek per-slot state. It only looks up services and calls interfaceChain/ping; it does not send radio commands, change SIM power, write properties, reboot, flash firmware, or erase data.");
         description.setTextSize(14);
         description.setPadding(0, dp(10), 0, dp(14));
         root.addView(description);
@@ -101,7 +101,7 @@ public final class MainActivity extends Activity {
         root.addView(scanButton);
 
         radioConfigButton = new Button(this);
-        radioConfigButton.setText("Probe Radio Config HAL (read-only)");
+        radioConfigButton.setText("Probe Radio HAL slots (read-only)");
         radioConfigButton.setEnabled(false);
         radioConfigButton.setOnClickListener(v -> probeRadioConfig());
         root.addView(radioConfigButton);

@@ -8,6 +8,9 @@ import android.os.Parcel;
 import android.os.Process;
 import android.telephony.TelephonyManager;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+
 import androidx.annotation.Keep;
 
 import java.lang.reflect.Field;
@@ -190,64 +193,171 @@ public final class DsdsUserService extends IDsdsService.Stub {
     @Override
     public String probeRadioConfig() {
         StringBuilder out = new StringBuilder();
-        out.append("DSDS Restore 1.6 — Radio Config HAL probe (READ-ONLY)\n\n");
-        out.append("This probe does not call setModemsConfig or register/replace response callbacks.\n\n");
+        out.append("DSDS Restore 1.7 — Radio HAL instance probe (READ-ONLY)\n\n");
+        out.append("No SIM-power, radio-power, modem-configuration, property-write, or reboot command is sent.\n");
+        out.append("The probe only looks up named HIDL services and calls IBase.interfaceChain()/ping().\n\n");
         out.append("Android API: ").append(Build.VERSION.SDK_INT).append("\n");
-        out.append("Shizuku UID: ").append(Process.myUid()).append("\n");
-        out.append("persist.radio.multisim.config = ")
-                .append(property("persist.radio.multisim.config")).append("\n");
-        out.append("ro.telephony.sim_slots.count = ")
-                .append(property("ro.telephony.sim_slots.count")).append("\n");
-        out.append("ro.telephony.max_active_modems = ")
-                .append(property("ro.telephony.max_active_modems")).append("\n");
-        out.append("telephony.active_modems.max_count = ")
-                .append(property("telephony.active_modems.max_count")).append("\n\n");
+        out.append("Shizuku UID: ").append(Process.myUid()).append("\n\n");
 
-        out.append("Radio Config HIDL service lookup:\n");
-        boolean found = false;
-        String[] hidlVersions = {
-                "android.hardware.radio.config.V1_1.IRadioConfig",
-                "android.hardware.radio.config.V1_0.IRadioConfig"
+        String[] props = {
+                "persist.radio.multisim.config",
+                "persist.vendor.radio.msimmode",
+                "persist.vendor.radio.sim.mode",
+                "persist.vendor.radio.simswitch",
+                "ro.vendor.mtk_external_sim_only_slots",
+                "vendor.ril.sim.onoff.support",
+                "vendor.ril.sim.onoff.state1",
+                "vendor.ril.sim.onoff.state2",
+                "vendor.gsm.ril.uicctype",
+                "vendor.gsm.ril.uicctype.2",
+                "vendor.gsm.ril.fulluicctype",
+                "vendor.gsm.ril.fulluicctype.2"
         };
-        for (String className : hidlVersions) {
-            out.append("\n=== ").append(className).append(" ===\n");
-            try {
-                Class<?> iface = Class.forName(className);
-                Method getService = iface.getDeclaredMethod("getService");
-                getService.setAccessible(true);
-                Object service = getService.invoke(null);
-                if (service == null) {
-                    out.append("getService(): returned null\n");
-                    continue;
-                }
-                found = true;
-                out.append("getService(): PRESENT\n");
-                try {
-                    Class<?> base = Class.forName("android.hidl.base.V1_0.IBase");
-                    Method chainMethod = base.getMethod("interfaceChain");
-                    Object chain = chainMethod.invoke(service);
-                    out.append("interfaceChain: ").append(chain).append("\n");
-                } catch (Throwable t) {
-                    out.append("interfaceChain error: ").append(rootCause(t)).append("\n");
-                }
-                for (Method method : iface.getMethods()) {
-                    if ("setModemsConfig".equals(method.getName())
-                            || "getModemsConfig".equals(method.getName())
-                            || "getPhoneCapability".equals(method.getName())) {
-                        out.append("method: ").append(formatMethod(method)).append("\n");
-                    }
-                }
-                out.append("No HIDL method was invoked.\n");
-            } catch (ClassNotFoundException e) {
-                out.append("Java HIDL interface class not found in this build.\n");
-            } catch (Throwable t) {
-                out.append("Lookup failed: ").append(rootCause(t)).append("\n");
-            }
+        out.append("Radio/SIM properties:\n");
+        for (String prop : props) {
+            out.append("  ").append(prop).append(" = ").append(property(prop)).append("\n");
         }
 
-        out.append("\nRadio Config service available: ").append(found).append("\n");
-        out.append("Next step depends on this result. Direct setModemsConfig would be a modem-changing operation and needs a response strategy; this build intentionally does not send it.\n");
+        out.append("\n=== Radio Config HIDL ===\n");
+        probeHidlService(out, "android.hardware.radio.config.V1_1.IRadioConfig",
+                new String[] {"default"});
+        probeHidlService(out, "android.hardware.radio.config.V1_0.IRadioConfig",
+                new String[] {"default"});
+
+        out.append("\n=== Standard Radio HAL instances ===\n");
+        String[] radioNames = {"slot1", "slot2", "em1", "em2"};
+        probeHidlService(out, "android.hardware.radio.V1_4.IRadio", radioNames);
+        probeHidlService(out, "android.hardware.radio.V1_0.IRadio", radioNames);
+
+        out.append("\n=== MediaTek RadioEx HAL instances ===\n");
+        String[] mtkNames = {"mtkSlot1", "mtkSlot2", "imsSlot1", "imsSlot2"};
+        probeHidlService(out, "vendor.mediatek.hardware.mtkradioex.V1_5.IMtkRadioEx", mtkNames);
+        probeHidlService(out, "vendor.mediatek.hardware.mtkradioex.V1_0.IMtkRadioEx", mtkNames);
+
+        out.append("\n=== Registered radio-related HIDL services (lshal) ===\n");
+        appendFilteredCommand(out, "lshal",
+                new String[] {"/system/bin/lshal"},
+                new String[] {"android.hardware.radio", "vendor.mediatek.hardware.mtkradioex"},
+                45);
+
+        out.append("\n=== Binder phone services (service list) ===\n");
+        appendFilteredCommand(out, "service list",
+                new String[] {"/system/bin/service", "list"},
+                new String[] {"phone", "radio", "sim"},
+                25);
+
+        out.append("\nProbe completed. A PRESENT handle means the named HIDL service could be retrieved; it does not prove that a SIM is active.\n");
         return out.toString();
+    }
+
+    private void probeHidlService(StringBuilder out, String className, String[] instances) {
+        out.append("\n").append(className).append("\n");
+        try {
+            Class<?> iface = Class.forName(className);
+            Method getService = null;
+            for (Method method : iface.getMethods()) {
+                if (!"getService".equals(method.getName())
+                        || !Modifier.isStatic(method.getModifiers())) continue;
+                Class<?>[] params = method.getParameterTypes();
+                if (params.length == 2 && params[0] == String.class
+                        && params[1] == boolean.class) {
+                    getService = method;
+                    break;
+                }
+                if (params.length == 1 && params[0] == String.class) getService = method;
+                if (params.length == 0 && getService == null) getService = method;
+            }
+            if (getService == null) {
+                out.append("  Class found, but no static getService overload was exposed.\n");
+                return;
+            }
+
+            for (String instance : instances) {
+                try {
+                    Object handle;
+                    Class<?>[] params = getService.getParameterTypes();
+                    if (params.length == 2) {
+                        handle = getService.invoke(null, instance, false);
+                    } else if (params.length == 1) {
+                        handle = getService.invoke(null, instance);
+                    } else {
+                        if (!"default".equals(instance)) {
+                            out.append("  ").append(instance)
+                                    .append(": skipped (only getService() exists)\n");
+                            continue;
+                        }
+                        handle = getService.invoke(null);
+                    }
+
+                    if (handle == null) {
+                        out.append("  ").append(instance).append(": NULL\n");
+                        continue;
+                    }
+
+                    out.append("  ").append(instance).append(": PRESENT");
+                    try {
+                        Class<?> base = Class.forName("android.hidl.base.V1_0.IBase");
+                        Method chainMethod = base.getMethod("interfaceChain");
+                        Object chain = chainMethod.invoke(handle);
+                        out.append(" | chain=").append(chain);
+                        Method pingMethod = base.getMethod("ping");
+                        pingMethod.invoke(handle);
+                        out.append(" | ping=OK");
+                    } catch (Throwable t) {
+                        out.append(" | introspection=").append(rootCause(t));
+                    }
+                    out.append("\n");
+                } catch (Throwable t) {
+                    out.append("  ").append(instance).append(": LOOKUP FAILED: ")
+                            .append(rootCause(t)).append("\n");
+                }
+            }
+        } catch (ClassNotFoundException e) {
+            out.append("  Interface class not present in this framework: ")
+                    .append(e.getMessage()).append("\n");
+        } catch (Throwable t) {
+            out.append("  Probe error: ").append(rootCause(t)).append("\n");
+        }
+    }
+
+    private void appendFilteredCommand(StringBuilder out, String label, String[] command,
+                                       String[] filters, int maxLines) {
+        out.append("$ ");
+        for (String part : command) out.append(part).append(" ");
+        out.append("\n");
+        try {
+            Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+            BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(process.getInputStream()));
+            String line;
+            int matched = 0;
+            int shown = 0;
+            while ((line = reader.readLine()) != null) {
+                String lower = line.toLowerCase(Locale.ROOT);
+                boolean keep = false;
+                for (String filter : filters) {
+                    if (lower.contains(filter.toLowerCase(Locale.ROOT))) {
+                        keep = true;
+                        break;
+                    }
+                }
+                if (keep) {
+                    matched++;
+                    if (shown < maxLines) {
+                        out.append(line).append("\n");
+                        shown++;
+                    }
+                }
+            }
+            int exit = process.waitFor();
+            if (matched == 0) out.append("  <no matching lines; exit=").append(exit).append(">\n");
+            else if (matched > shown) {
+                out.append("  <").append(matched - shown).append(" more matching lines omitted>\n");
+            }
+        } catch (Throwable t) {
+            out.append("  <").append(label).append(" unavailable: ")
+                    .append(rootCause(t)).append(">\n");
+        }
     }
 
     private void appendClassScan(StringBuilder out, String className) {
