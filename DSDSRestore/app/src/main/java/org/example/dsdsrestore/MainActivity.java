@@ -78,7 +78,7 @@ public final class MainActivity extends Activity {
         root.addView(title);
 
         TextView description = new TextView(this);
-        description.setText("This app inspects Android telephony state and, only after explicit confirmation and successful safety checks, requests Android 10's switchMultiSimConfig(2) API through a Shizuku shell UserService. The request may reboot the phone. It does not flash firmware or erase user data. Xiaomi's MediaTek implementation may reject or ignore this AOSP API.");
+        description.setText("This app inspects Android telephony state and, after explicit confirmation and permission checks, requests Android 10's switchMultiSimConfig(2) API through a Shizuku shell UserService. The API request may be ignored if the modem reports only one supported logical modem. If accepted, the phone may reboot. It does not flash firmware or erase user data.");
         description.setTextSize(14);
         description.setPadding(0, dp(10), 0, dp(14));
         root.addView(description);
@@ -95,7 +95,7 @@ public final class MainActivity extends Activity {
         root.addView(inspectButton);
 
         enableButton = new Button(this);
-        enableButton.setText("Enable dual-SIM (2 modems)");
+        enableButton.setText("Attempt DSDS request (may reboot)");
         enableButton.setEnabled(false);
         enableButton.setOnClickListener(v -> confirmEnable());
         root.addView(enableButton);
@@ -179,9 +179,9 @@ public final class MainActivity extends Activity {
         }
         new AlertDialog.Builder(this)
                 .setTitle("Request dual-SIM configuration?")
-                .setMessage("This asks Android and the modem to activate two logical modems (DSDS). Depending on the modem, the phone may reboot. This is not a factory reset and is not intended to erase personal data. Continue only with both SIMs inserted and adequate battery.")
+                .setMessage("This submits the DSDS request to Android. The modem/framework may reject it if its static capability still reports one logical modem. If accepted, the phone may reboot. This is not a factory reset and is not intended to erase personal data. Continue only with both SIMs inserted and adequate battery.")
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton("Request DSDS", (dialog, which) -> enable())
+                .setPositiveButton("Submit DSDS request", (dialog, which) -> enable())
                 .show();
     }
 
